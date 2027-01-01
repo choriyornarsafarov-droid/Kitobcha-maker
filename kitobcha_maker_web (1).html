@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kitobcha Maker</title>
+<script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+<style>
+body{font-family:Arial,sans-serif;max-width:720px;margin:24px auto;padding:0 16px;color:#222}
+h1{font-size:25px}button{padding:12px 18px;margin:8px 6px 8px 0;font-size:16px}
+input{margin:12px 0}#status{margin:14px 0;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<h1>Kitobcha Maker</h1>
+<p>PDF faylni tanlang. A4 albom formatida old va orqa tomonlar uchun alohida PDF tayyorlanadi.</p>
+<input id="pdf" type="file" accept="application/pdf,.pdf">
+<div><button id="make" disabled>Kitobcha PDF tayyorlash</button></div>
+<div id="status">PDF faylni tanlang.</div>
+<div id="downloads"></div>
+<script>
+const fileInput=document.getElementById('pdf');
+const makeBtn=document.getElementById('make');
+const statusEl=document.getElementById('status');
+const downloads=document.getElementById('downloads');
+
+fileInput.addEventListener('change',()=>{
+  makeBtn.disabled=!fileInput.files.length;
+  downloads.innerHTML='';
+  statusEl.textContent=fileInput.files.length?'Fayl tanlandi: '+fileInput.files[0].name:'PDF faylni tanlang.';
+});
+
+function addDownload(bytes,name){
+  const blob=new Blob([bytes],{type:'application/pdf'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url;a.download=name;a.textContent='Yuklab olish: '+name;
+  a.style.display='block';a.style.margin='12px 0';
+  downloads.appendChild(a);
+}
+
+makeBtn.addEventListener('click',async()=>{
+  makeBtn.disabled=true;downloads.innerHTML='';
+  try{
+    if(!window.PDFLib) throw new Error('PDF kutubxonasi yuklanmadi. Internet aloqasini tekshiring.');
+    const file=fileInput.files[0];
+    if(!file) throw new Error('Avval PDF faylni tanlang.');
+    statusEl.textContent='PDF ochilmoqda...';
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    const source=await PDFLib.PDFDocument.load(bytes);
+    const pageCount=source.getPageCount();
+    if(pageCount<1) throw new Error('PDF ichida sahifa topilmadi.');
+    const padded=Math.ceil(pageCount/4)*4;
+    const front=await PDFLib.PDFDocument.create();
+    const back=await PDFLib.PDFDocument.create();
+    const W=841.89,H=595.28,half=W/2;
+
+    async function drawPage(targetDoc,targetPage,pageNumber,x){
+      if(pageNumber<1||pageNumber>pageCount) return;
+      const embeddedPages=await targetDoc.embedPdf(bytes,[pageNumber-1]);
+      const embedded=embeddedPages[0];
+      const scale=Math.min(half/embedded.width,H/embedded.height);
+      const w=embedded.width*scale,h=embedded.height*scale;
+      targetPage.drawPage(embedded,{
+        x:x+(half-w)/2,
+        y:(H-h)/2,
+        width:w,height:h
+      });
+    }
+
+    const sheets=padded/4;
+    for(let i=0;i<sheets;i++){
+      statusEl.textContent='Sahifalar joylashtirilmoqda: '+(i+1)+' / '+sheets;
+      const f=front.addPage([W,H]);
+      await drawPage(front,f,padded-2*i,0);
+      await drawPage(front,f,1+2*i,half);
+
+      const b=back.addPage([W,H]);
+      await drawPage(back,b,2+2*i,0);
+      await drawPage(back,b,padded-1-2*i,half);
+    }
+
+    statusEl.textContent='PDF fayllar tayyorlanmoqda...';
+    const base=(file.name.replace(/\.pdf$/i,'')||'kitobcha');
+    addDownload(await front.save(),base+'_old_tomon.pdf');
+    addDownload(await back.save(),base+'_orqa_tomon.pdf');
+    statusEl.textContent='Tayyor! Ikkala PDF havolasini bosing. Chop etishda A4 albom formatini tanlang. Avval old tomonlarni, so‘ng qog‘ozlarni printerga moslab orqa tomonlarni chiqaring.';
+  }catch(err){
+    statusEl.textContent='Xatolik: '+(err&&err.message?err.message:String(err));
+  }finally{
+    makeBtn.disabled=!fileInput.files.length;
+  }
+});
+</script>
+</body>
+</html>
